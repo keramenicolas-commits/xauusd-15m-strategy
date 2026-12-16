@@ -88,6 +88,25 @@ compense. Le 15 minutes est plus lisible, c'est le meilleur point de départ.
 4. Répétez en 5 minutes avec les réglages du tableau.
 5. Compte démo 2 à 4 semaines avant le réel.
 
+## Script maître : les 5 modes en un seul fichier
+
+`tradingview/XAUUSD_Master.pine` réunit **toutes** les approches dans un seul
+script, avec un sélecteur de mode :
+
+| Mode | Logique | Type |
+|---|---|---|
+| A : EMA/RSI | EMA 20/50 + RSI + EMA 200 | Continuation |
+| B : Supertrend/ADX | Supertrend (3, 10) + ADX ≥ 20 | Continuation |
+| C : Combiné A+B | A **et** B doivent confirmer | Double filtre |
+| D : Wyckoff (sweep) | Spring/Upthrust + FVG + EMA 200 | Retournement |
+| **E : Tout combiné** | Sweep Wyckoff **dans le sens** de la tendance EMA | Hybride |
+
+Le mode E est la vraie combinaison des deux familles : le balayage de
+liquidité sert de **déclencheur d'entrée**, la structure EMA sert de **filtre
+de contexte** (achat du spring seulement quand EMA 20 > EMA 50 et prix au-dessus
+de l'EMA 200). Les modes D/E utilisent un stop sous le creux du sweep et un
+take profit sur la liquidité opposée ou en multiple de risque.
+
 ## Approche SMC / ICT + Wyckoff
 
 `tradingview/XAUUSD_SMC_Wyckoff15.pine` implémente une logique différente :

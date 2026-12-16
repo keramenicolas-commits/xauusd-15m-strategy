@@ -1,0 +1,239 @@
+//@version=5
+// =====================================================================
+// XAUUSD MASTER — un seul script, 5 modes :
+//   A : EMA 20/50 + RSI                (continuation de tendance)
+//   B : Supertrend + ADX               (continuation, flip auto)
+//   C : Combiné A+B                    (double filtre de tendance)
+//   D : Wyckoff/SMC — sweep + FVG      (retournement en phase C)
+//   E : Tout combiné — sweep + tendance (spring filtré par la tendance)
+//
+// Conseil d'usage : A/B/C sur graphique 15m, B ou E en 5m.
+// Stop/TP sur ATR (modes A-C) ou sous le sweep / liquidité opposée (D-E).
+// Sessions Londres+NY, break-even, risque % du capital, 1 position.
+// =====================================================================
+strategy("XAUUSD Master — 5 modes (EMA/ST/ADX/Wyckoff)", overlay = true,
+     initial_capital = 10000,
+     default_qty_type = strategy.percent_of_equity, default_qty_value = 100,
+     pyramiding = 0, calc_on_every_tick = false)
+
+// ------------------------- Mode --------------------------------------
+mode = input.string("C : Combiné A+B", "Mode de la stratégie",
+     options = ["A : EMA/RSI", "B : Supertrend/ADX", "C : Combiné A+B",
+                "D : Wyckoff (sweep)", "E : Tout combiné"], group = "Mode")
+
+useTrendModes = mode == "A : EMA/RSI" or mode == "B : Supertrend/ADX" or mode == "C : Combiné A+B"
+useSweepModes = mode == "D : Wyckoff (sweep)" or mode == "E : Tout combiné"
+
+// ------------------------- A : EMA/RSI -------------------------------
+emaFastLen  = input.int(20,   "EMA rapide",              minval = 1,  group = "A : EMA/RSI")
+emaSlowLen  = input.int(50,   "EMA lente",               minval = 1,  group = "A : EMA/RSI")
+rsiLen      = input.int(14,   "Période RSI",             minval = 1,  group = "A : EMA/RSI")
+rsiBuyMin   = input.float(50, "RSI min achat",           group = "A : EMA/RSI")
+rsiBuyMax   = input.float(70, "RSI max achat",           group = "A : EMA/RSI")
+rsiSellMax  = input.float(50, "RSI max vente",           group = "A : EMA/RSI")
+rsiSellMin  = input.float(30, "RSI min vente",           group = "A : EMA/RSI")
+
+// ------------------------- B : Supertrend/ADX ------------------------
+stFactor    = input.float(3.0,  "Supertrend — facteur",   minval = 0.5, step = 0.5, group = "B : Supertrend/ADX")
+stLen       = input.int(10,     "Supertrend — période",   minval = 1,   group = "B : Supertrend/ADX")
+adxLen      = input.int(14,     "Période ADX",            minval = 1,   group = "B : Supertrend/ADX")
+adxMin      = input.float(20.0, "ADX minimum",            minval = 5, step = 5, group = "B : Supertrend/ADX")
+
+// ------------------------- D/E : Wyckoff/SMC -------------------------
+pivotLen      = input.int(5,     "Force des swings (barres)", minval = 2, group = "D/E : Wyckoff/SMC")
+sweepLookback = input.int(30,    "Fenêtre du swing (barres)", minval = 5, group = "D/E : Wyckoff/SMC")
+useFvgFilter  = input.bool(true,  "Exiger un FVG récent dans le sens du trade", group = "D/E : Wyckoff/SMC")
+fvgLookback   = input.int(6,      "FVG — profondeur (barres)", minval = 3, group = "D/E : Wyckoff/SMC")
+slBufferMult  = input.float(0.3,  "Buffer stop sous le sweep (x ATR)", minval = 0.0, step = 0.1, group = "D/E : Wyckoff/SMC")
+tpModeSweep   = input.string("Liquidité opposée", "Take profit (modes D/E)", options = ["Liquidité opposée", "Multiple de risque"], group = "D/E : Wyckoff/SMC")
+
+// ------------------------- Gestion du risque -------------------------
+atrLen      = input.int(14,     "Période ATR",            minval = 1,  group = "Gestion du risque")
+slMult      = input.float(1.5,  "Stop Loss (x ATR) — modes A/B/C", minval = 0.1, step = 0.1, group = "Gestion du risque")
+tpMult      = input.float(2.25, "Take Profit (x ATR) — modes A/B/C", minval = 0.1, step = 0.25, group = "Gestion du risque")
+rrMult      = input.float(2.0,  "Multiple de risque (mode D/E)", minval = 0.5, step = 0.5, group = "Gestion du risque")
+useBE       = input.bool(true,  "Break-even",             group = "Gestion du risque")
+beMult      = input.float(1.0,  "Déclencheur break-even (x ATR ou x R)", minval = 0.1, step = 0.1, group = "Gestion du risque")
+
+// ------------------------- Filtres -----------------------------------
+useEma200   = input.bool(true,  "Filtre EMA 200",         group = "Filtres")
+useAtrRange = input.bool(true,  "Filtre de volatilité ATR (auto)", group = "Filtres")
+atrRatio    = input.float(0.8, "ATR actuel / ATR moyen minimum", minval = 0.1, step = 0.1, group = "Filtres")
+
+// ------------------------- Sessions / risque -------------------------
+useSessions = input.bool(true,  "Filtrer par sessions",   group = "Sessions")
+sessStart   = input.session("0700-1400", "Session Londres+NY (UTC)", group = "Sessions")
+useRiskPct  = input.bool(true,  "Risquer % du capital par trade", group = "Gestion du risque")
+riskPct     = input.float(1.0,  "Risque par trade (%)",   minval = 0.1, maxval = 10, step = 0.1, group = "Gestion du risque")
+
+// ------------------------- Indicateurs -------------------------------
+emaFast = ta.ema(close, emaFastLen)
+emaSlow = ta.ema(close, emaSlowLen)
+ema200  = ta.ema(close, 200)
+rsiVal  = ta.rsi(close, rsiLen)
+atrVal  = ta.atr(atrLen)
+[stLine, stDir] = ta.supertrend(stFactor, stLen)
+[diPlus, diMinus, adxVal] = ta.dmi(adxLen, adxLen)
+
+inSession = not useSessions or not na(time(timeframe.period, sessStart, "UTC"))
+volOk     = not useAtrRange or atrVal >= atrRatio * ta.sma(atrVal, 50)
+ctx200Long  = not useEma200 or close > ema200
+ctx200Short = not useEma200 or close < ema200
+
+// ------------------------- Logique A : EMA + RSI ---------------------
+aUp   = emaFast > emaSlow and close > emaFast and ctx200Long
+aDown = emaFast < emaSlow and close < emaFast and ctx200Short
+aRsiLong  = rsiVal >= rsiBuyMin  and rsiVal <= rsiBuyMax
+aRsiShort = rsiVal <= rsiSellMax and rsiVal >= rsiSellMin
+
+// ------------------------- Logique B : Supertrend + ADX --------------
+bUp   = stDir < 0 and adxVal >= adxMin
+bDown = stDir > 0 and adxVal >= adxMin
+
+// ------------------------- Logique D/E : Wyckoff sweeps --------------
+var float lastSwingLow  = na
+var float lastSwingHigh = na
+var int   lastSwingLowBar  = na
+var int   lastSwingHighBar = na
+
+ph = ta.pivothigh(high, pivotLen, pivotLen)
+pl = ta.pivotlow(low, pivotLen, pivotLen)
+if not na(ph)
+    lastSwingHigh := ph
+    lastSwingHighBar := bar_index - pivotLen
+if not na(pl)
+    lastSwingLow := pl
+    lastSwingLowBar := bar_index - pivotLen
+
+swingsValid = not na(lastSwingLow) and not na(lastSwingHigh) and
+     (bar_index - lastSwingLowBar) <= sweepLookback and
+     (bar_index - lastSwingHighBar) <= sweepLookback
+
+fvgBullRecent = false
+fvgBearRecent = false
+if fvgLookback > 0
+    for i = 0 to fvgLookback - 1
+        if low[i] > high[i + 2]
+            fvgBullRecent := true
+        if high[i] < low[i + 2]
+            fvgBearRecent := true
+
+springLong    = swingsValid and low  < lastSwingLow  and close > lastSwingLow
+upthrustShort = swingsValid and high > lastSwingHigh and close < lastSwingHigh
+fvgLongOk     = not useFvgFilter or fvgBullRecent
+fvgShortOk    = not useFvgFilter or fvgBearRecent
+
+// Mode E : le sweep doit se produire dans le sens de la tendance de fond
+eLongOk  = emaFast > emaSlow and ctx200Long
+eShortOk = emaFast < emaSlow and ctx200Short
+
+// ------------------------- Signaux -----------------------------------
+longSignal = false
+shortSignal = false
+if mode == "A : EMA/RSI"
+    longSignal  := aUp and aRsiLong
+    shortSignal := aDown and aRsiShort
+else if mode == "B : Supertrend/ADX"
+    longSignal  := bUp
+    shortSignal := bDown
+else if mode == "C : Combiné A+B"
+    longSignal  := aUp and aRsiLong and bUp
+    shortSignal := aDown and aRsiShort and bDown
+else if mode == "D : Wyckoff (sweep)"
+    longSignal  := springLong and ctx200Long and fvgLongOk
+    shortSignal := upthrustShort and ctx200Short and fvgShortOk
+else
+    longSignal  := springLong and eLongOk and fvgLongOk
+    shortSignal := upthrustShort and eShortOk and fvgShortOk
+
+longSignal  := longSignal and inSession and volOk and strategy.position_size == 0
+shortSignal := shortSignal and inSession and volOk and strategy.position_size == 0
+
+// ------------------------- Exécution ---------------------------------
+var float slLevel   = na
+var float riskDist  = na
+sweepLow  = ta.lowest(low, 3)
+sweepHigh = ta.highest(high, 3)
+
+if longSignal
+    if useSweepModes
+        slLevel  := sweepLow - slBufferMult * atrVal
+        riskDist := close - slLevel
+        tp = tpModeSweep == "Multiple de risque" ? close + rrMult * riskDist : lastSwingHigh
+        if useRiskPct and riskDist > 0
+            qty = strategy.equity * riskPct / 100.0 / (riskDist * 100.0)
+            strategy.entry("Long", strategy.long, qty = qty)
+            strategy.exit("Long SL/TP", "Long", stop = slLevel, limit = tp)
+        else
+            strategy.entry("Long", strategy.long)
+            strategy.exit("Long SL/TP", "Long", stop = slLevel, limit = tp)
+    else
+        sl = close - slMult * atrVal
+        slLevel  := sl
+        riskDist := close - sl
+        tp = close + tpMult * atrVal
+        if useRiskPct and riskDist > 0
+            qty = strategy.equity * riskPct / 100.0 / (riskDist * 100.0)
+            strategy.entry("Long", strategy.long, qty = qty)
+            strategy.exit("Long SL/TP", "Long", stop = sl, limit = tp)
+        else
+            strategy.entry("Long", strategy.long)
+            strategy.exit("Long SL/TP", "Long", stop = sl, limit = tp)
+
+if shortSignal
+    if useSweepModes
+        slLevel  := sweepHigh + slBufferMult * atrVal
+        riskDist := slLevel - close
+        tp = tpModeSweep == "Multiple de risque" ? close - rrMult * riskDist : lastSwingLow
+        if useRiskPct and riskDist > 0
+            qty = strategy.equity * riskPct / 100.0 / (riskDist * 100.0)
+            strategy.entry("Short", strategy.short, qty = qty)
+            strategy.exit("Short SL/TP", "Short", stop = slLevel, limit = tp)
+        else
+            strategy.entry("Short", strategy.short)
+            strategy.exit("Short SL/TP", "Short", stop = slLevel, limit = tp)
+    else
+        sl = close + slMult * atrVal
+        slLevel  := sl
+        riskDist := sl - close
+        tp = close - tpMult * atrVal
+        if useRiskPct and riskDist > 0
+            qty = strategy.equity * riskPct / 100.0 / (riskDist * 100.0)
+            strategy.entry("Short", strategy.short, qty = qty)
+            strategy.exit("Short SL/TP", "Short", stop = sl, limit = tp)
+        else
+            strategy.entry("Short", strategy.short)
+            strategy.exit("Short SL/TP", "Short", stop = sl, limit = tp)
+
+// Break-even : ATR (modes A-C) ou 1 R (modes D-E)
+if useBE and strategy.position_size > 0
+    trigger = useSweepModes ? beMult * riskDist : beMult * atrVal
+    if high >= strategy.position_avg_price + trigger
+        strategy.exit("Long SL/TP", "Long", stop = strategy.position_avg_price)
+if useBE and strategy.position_size < 0
+    trigger = useSweepModes ? beMult * riskDist : beMult * atrVal
+    if low <= strategy.position_avg_price - trigger
+        strategy.exit("Short SL/TP", "Short", stop = strategy.position_avg_price)
+
+// Inversion si Supertrend flippe contre la position (modes B et C)
+if useTrendModes and mode != "A : EMA/RSI"
+    if strategy.position_size > 0 and stDir > 0
+        strategy.close("Long", comment = "Flip ST")
+    if strategy.position_size < 0 and stDir < 0
+        strategy.close("Short", comment = "Flip ST")
+
+// Clôture de fin de session
+endSession = useSessions and inSession[1] and not inSession and strategy.position_size != 0
+if endSession
+    strategy.close_all("Fin de session")
+
+// ------------------------- Affichage ---------------------------------
+plot(emaFast, "EMA rapide", color = color.new(color.aqua, 0), linewidth = 1)
+plot(emaSlow, "EMA lente",  color = color.new(color.orange, 0), linewidth = 2)
+plot(useEma200 ? ema200 : na, "EMA 200", color = color.new(color.purple, 0), linewidth = 2)
+plot(useTrendModes ? stLine : na, "Supertrend", color = stDir < 0 ? color.green : color.red, linewidth = 2, style = plot.style_linebr)
+plot(useSweepModes and swingsValid ? lastSwingLow : na,  "Swing low (liquidité)",  color = color.new(color.red, 30),  style = plot.style_linebr)
+plot(useSweepModes and swingsValid ? lastSwingHigh : na, "Swing high (liquidité)", color = color.new(color.green, 30), style = plot.style_linebr)
+bgcolor(inSession ? na : color.new(color.gray, 92), title = "Hors session")
+plotshape(longSignal,  title = "Signal achat",  style = shape.triangleup,   location = location.belowbar, color = color.green, size = size.small)
+plotshape(shortSignal, title = "Signal vente", style = shape.triangledown, location = location.abovebar, color = color.red,   size = size.small)
