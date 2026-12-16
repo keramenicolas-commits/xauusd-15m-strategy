@@ -11,15 +11,10 @@
 // Stop/TP sur ATR (modes A-C) ou sous le sweep / liquidité opposée (D-E).
 // Sessions Londres+NY, break-even, risque % du capital, 1 position.
 // =====================================================================
-strategy("XAUUSD Master — 5 modes (EMA/ST/ADX/Wyckoff)", overlay = true,
-     initial_capital = 1000,
-     default_qty_type = strategy.percent_of_equity, default_qty_value = 100,
-     pyramiding = 0, calc_on_every_tick = false)
+strategy("XAUUSD Master — 5 modes (EMA/ST/ADX/Wyckoff)", overlay = true, initial_capital = 1000, default_qty_type = strategy.percent_of_equity, default_qty_value = 100, pyramiding = 0, calc_on_every_tick = false)
 
 // ------------------------- Mode --------------------------------------
-mode = input.string("C : Combiné A+B", "Mode de la stratégie",
-     options = ["A : EMA/RSI", "B : Supertrend/ADX", "C : Combiné A+B",
-                "D : Wyckoff (sweep)", "E : Tout combiné"], group = "Mode")
+mode = input.string("C : Combiné A+B", "Mode de la stratégie", options = ["A : EMA/RSI", "B : Supertrend/ADX", "C : Combiné A+B", "D : Wyckoff (sweep)", "E : Tout combiné"], group = "Mode")
 
 useTrendModes = mode == "A : EMA/RSI" or mode == "B : Supertrend/ADX" or mode == "C : Combiné A+B"
 useSweepModes = mode == "D : Wyckoff (sweep)" or mode == "E : Tout combiné"
@@ -105,9 +100,7 @@ if not na(pl)
     lastSwingLow := pl
     lastSwingLowBar := bar_index - pivotLen
 
-swingsValid = not na(lastSwingLow) and not na(lastSwingHigh) and
-     (bar_index - lastSwingLowBar) <= sweepLookback and
-     (bar_index - lastSwingHighBar) <= sweepLookback
+swingsValid = not na(lastSwingLow) and not na(lastSwingHigh) and (bar_index - lastSwingLowBar) <= sweepLookback and (bar_index - lastSwingHighBar) <= sweepLookback
 
 fvgBullRecent = false
 fvgBearRecent = false
