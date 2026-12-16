@@ -1,0 +1,82 @@
+//@version=5
+// =====================================================================
+// Strategie XAUUSD 15 minutes : suivi de tendance EMA 20/50,
+// filtre RSI, stop loss et take profit calibres sur l'ATR.
+// Entree a la cloture du signal (executee a l'ouverture suivante),
+// sessions Londres + New York uniquement, 1 position a la fois.
+// =====================================================================
+strategy("XAUUSD Trend 15m — EMA/RSI/ATR", overlay = true,
+     initial_capital = 10000,
+     default_qty_type = strategy.percent_of_equity, default_qty_value = 100,
+     commission_type = strategy.commission.cash_per_order, commission_value = 0.0,
+     pyramiding = 0, calc_on_every_tick = false, process_orders_on_close = false)
+
+// ------------------------- Paramètres --------------------------------
+emaFastLen  = input.int(20,   "EMA rapide",              minval = 1,  group = "Indicateurs")
+emaSlowLen  = input.int(50,   "EMA lente",               minval = 1,  group = "Indicateurs")
+rsiLen      = input.int(14,   "Période RSI",             minval = 1,  group = "Indicateurs")
+rsiBuyMin   = input.float(50, "RSI min achat",           group = "Indicateurs")
+rsiBuyMax   = input.float(70, "RSI max achat",           group = "Indicateurs")
+rsiSellMax  = input.float(50, "RSI max vente",           group = "Indicateurs")
+rsiSellMin  = input.float(30, "RSI min vente",           group = "Indicateurs")
+atrLen      = input.int(14,   "Période ATR",             minval = 1,  group = "Gestion du risque")
+slMult      = input.float(1.5,   "Stop Loss (x ATR)",    minval = 0.1, step = 0.1, group = "Gestion du risque")
+tpMult      = input.float(2.25,  "Take Profit (x ATR)",  minval = 0.1, step = 0.25, group = "Gestion du risque")
+useSessions = input.bool(true,  "Filtrer par sessions",  group = "Sessions")
+sessStart   = input.session("0700-1400", "Session Londres+NY (UTC)", group = "Sessions")
+useRiskPct  = input.bool(true,  "Risquer % du capital par trade", group = "Gestion du risque")
+riskPct     = input.float(1.0,  "Risque par trade (%)",  minval = 0.1, maxval = 10, step = 0.1, group = "Gestion du risque")
+
+// ------------------------- Indicateurs -------------------------------
+emaFast = ta.ema(close, emaFastLen)
+emaSlow = ta.ema(close, emaSlowLen)
+rsiVal  = ta.rsi(close, rsiLen)
+atrVal  = ta.atr(atrLen)
+
+inSession = not useSessions or not na(time(timeframe.period, sessStart, "UTC"))
+
+upTrend   = emaFast > emaSlow and close > emaFast
+downTrend = emaFast < emaSlow and close < emaFast
+
+longSignal  = upTrend   and rsiVal >= rsiBuyMin  and rsiVal <= rsiBuyMax  and inSession and strategy.position_size == 0
+shortSignal = downTrend and rsiVal <= rsiSellMax and rsiVal >= rsiSellMin and inSession and strategy.position_size == 0
+
+// ------------------------- Exécution ---------------------------------
+if longSignal
+    sl = close - slMult * atrVal
+    tp = close + tpMult * atrVal
+    if useRiskPct
+        stopDist     = close - sl
+        riskCash     = strategy.equity * riskPct / 100.0
+        // 1 contrat XAUUSD = 100 oz ; qty en unités de l'actif
+        qty          = riskCash / (stopDist * 100.0)
+        strategy.entry("Long", strategy.long, qty = qty)
+        strategy.exit("Long SL/TP", "Long", stop = sl, limit = tp)
+    else
+        strategy.entry("Long", strategy.long)
+        strategy.exit("Long SL/TP", "Long", stop = sl, limit = tp)
+
+if shortSignal
+    sl = close + slMult * atrVal
+    tp = close - tpMult * atrVal
+    if useRiskPct
+        stopDist     = sl - close
+        riskCash     = strategy.equity * riskPct / 100.0
+        qty          = riskCash / (stopDist * 100.0)
+        strategy.entry("Short", strategy.short, qty = qty)
+        strategy.exit("Short SL/TP", "Short", stop = sl, limit = tp)
+    else
+        strategy.entry("Short", strategy.short)
+        strategy.exit("Short SL/TP", "Short", stop = sl, limit = tp)
+
+// Clôture de fin de session (20h00 UTC)
+endSession = useSessions and inSession[1] and not inSession and strategy.position_size != 0
+if endSession
+    strategy.close_all("Fin de session")
+
+// ------------------------- Affichage ---------------------------------
+plot(emaFast, "EMA rapide", color = color.new(color.aqua, 0), linewidth = 1)
+plot(emaSlow, "EMA lente",  color = color.new(color.orange, 0), linewidth = 2)
+bgcolor(inSession ? na : color.new(color.gray, 92), title = "Hors session")
+plotshape(longSignal,  title = "Signal achat",  style = shape.triangleup,   location = location.belowbar, color = color.green, size = size.small)
+plotshape(shortSignal, title = "Signal vente", style = shape.triangledown, location = location.abovebar, color = color.red,   size = size.small)

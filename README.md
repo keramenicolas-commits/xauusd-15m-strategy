@@ -4,6 +4,7 @@ Stratégie de suivi de tendance sur l'or (XAUUSD) en time frame 15 minutes,
 fournie avec :
 
 - un moteur de backtest en **Python pur** (aucune dépendance à installer),
+- une **stratégie Pine Script v5 pour TradingView**,
 - un **Expert Advisor MetaTrader 5** (MQL5) qui applique la même logique en direct,
 - une configuration centralisée dans `config.json`.
 
@@ -53,6 +54,18 @@ Le script affiche les statistiques (rendement, taux de réussite, profit
 factor, drawdown maximal) et écrit le détail des trades dans
 `backtest_trades.csv`.
 
+## Utilisation sur TradingView
+
+1. Ouvrez le **Pine Editor** sur un graphique **XAUUSD en 15 minutes**.
+2. Copiez le contenu de `tradingview/XAUUSD_Trend15.pine` dans l'éditeur.
+3. Cliquez sur **Ajouter au graphique** ; la stratégie s'affiche avec ses
+   signaux, les EMAs et le fond grisé hors session.
+4. Réglez les paramètres dans l'onglet du script (EMAs, RSI, ATR, risque,
+   session). La session par défaut est 07h00–20h00 UTC.
+5. Les résultats (trades, win rate, drawdown) apparaissent dans l'onglet
+   **Strategy Tester**. Activez éventuellement une commission/spread dans les
+   propriétés pour des résultats réalistes.
+
 ## Utilisation de l'EA MetaTrader 5
 
 1. Copiez `mql5/XAUUSD_Trend15_EA.mq5` dans `MQL5/Experts/`.
@@ -79,6 +92,8 @@ xauusd-15m-strategy/
 │   └── backtest.py          # Moteur de backtest (Python pur)
 ├── mql5/
 │   └── XAUUSD_Trend15_EA.mq5  # EA MetaTrader 5 équivalent
+├── tradingview/
+│   └── XAUUSD_Trend15.pine    # Stratégie Pine Script v5 pour TradingView
 └── data/
     └── (placez ici votre CSV XAUUSD M15)
 ```
