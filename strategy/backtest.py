@@ -50,8 +50,10 @@ def run_backtest(candles, params=None, initial_capital=10000.0):
         if stop_dist == 0:
             continue
         # Taille de position en onces : risque fixe / distance de stop
+        # Lot minimum 0.01 (1 oz) : avec un petit capital, le risque reel
+        # par trade peut depasser risk_pct si le stop est large.
         lots = risk_amount / (stop_dist * 100.0)  # 1 lot = 100 oz
-        lots = round(min(lots, 20.0), 2)
+        lots = max(0.01, round(min(lots, 20.0), 2))
 
         exit_price = None
         exit_reason = None

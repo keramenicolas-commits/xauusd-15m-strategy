@@ -1,6 +1,6 @@
 {
   "data_csv": "data/XAUUSD_15m.csv",
-  "initial_capital": 10000.0,
+  "initial_capital": 1000.0,
   "ema_fast": 20,
   "ema_slow": 50,
   "rsi_period": 14,

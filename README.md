@@ -36,6 +36,28 @@ fournie avec :
 - Une seule position à la fois ; position close en fin de session si ni le SL
   ni le TP n'a été touché.
 
+## Capital de départ : 1000 €
+
+Les scripts sont calibrés pour un capital initial de **1000 €**.
+
+**Ce que ça implique sur XAUUSD** (1 lot = 100 oz ; lot minimum 0,01 = 1 oz,
+soit 1 $ de gain ou perte par dollar de mouvement) :
+
+- Risque visé : **1 % = ~10 $ par trade**.
+- En 15 minutes, l'ATR fait typiquement 3 à 8 $, donc un stop à 1,5 × ATR
+  fait 5 à 12 $ de distance → avec 0,01 lot, le risque réel par trade est de
+  **0,5 à 1,5 %** : c'est viable et cohérent avec la gestion à 1 %.
+- La taille est calculée automatiquement dans les scripts, avec plafond au
+  lot minimum 0,01 : ne forcez jamais un lot supérieur « pour gagner plus
+  vite » — c'est le risque qui explose, pas le rendement.
+- Avec le temps, quand le capital grandit, les scripts augmentent seuls la
+  taille (risque toujours en % de l'équité) : c'est l'effet cumulé voulu.
+
+**Attentes réalistes** : à 1 % de risque et un facteur de profit de 1,5,
+l'espérance est de l'ordre de **+3 à +8 % par mois** sur un bon mois, avec
+des semaines négatives normales. Quiconque promet de transformer 1000 € en
+10 000 € en un mois ment : la régularité bat la vitesse.
+
 ## Utilisation du backtest
 
 1. Exportez l'historique XAUUSD M15 en CSV (depuis MT5 : *Outils → Centre de
