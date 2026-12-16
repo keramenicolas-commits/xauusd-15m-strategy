@@ -1,0 +1,131 @@
+//@version=5
+// =====================================================================
+// XAUUSD — SMC / ICT + Wyckoff, 15 minutes
+//
+// Logique (mappage Wyckoff -> code) :
+//   - Phase A/B : consolidation = la structure forme des swing lows/highs
+//     (poches de liquidite de part et d'autre du range)
+//   - Phase C : SWEEP = le prix perce le swing low puis reclose AU-DESSUS
+//     (ressort/spring) -> signal ACHAT. L'inverse (upthrust) -> VENTE.
+//   - Phase D/E : sortie sur la liquidite opposee du range (measured move)
+//     ou sur un multiple de risque.
+// Filtres optionnels : FVG recent dans le sens du trade, EMA 200,
+// sessions Londres+NY. Stop sous le creux du sweep, break-even.
+// =====================================================================
+strategy("XAUUSD SMC Wyckoff 15m — Sweep/FVG", overlay = true,
+     initial_capital = 10000,
+     default_qty_type = strategy.percent_of_equity, default_qty_value = 100,
+     pyramiding = 0, calc_on_every_tick = false)
+
+// ------------------------- Paramètres --------------------------------
+pivotLen      = input.int(5,     "Force des swings (barres)",   minval = 2,  group = "Structure")
+sweepLookback = input.int(30,    "Fenêtre du swing (barres)",   minval = 5,  group = "Structure")
+slBufferMult  = input.float(0.3, "Buffer stop (x ATR)",         minval = 0.0, step = 0.1, group = "Gestion du risque")
+tpMode        = input.string("Liquidité opposée", "Take profit", options = ["Liquidité opposée", "Multiple de risque"], group = "Gestion du risque")
+rrMult        = input.float(2.0, "Multiple de risque (TP = R x)", minval = 0.5, step = 0.5, group = "Gestion du risque")
+useBE         = input.bool(true,  "Break-even à 1 R",           group = "Gestion du risque")
+useFvgFilter  = input.bool(true,  "Exiger un FVG récent dans le sens du trade", group = "Filtres")
+fvgLookback   = input.int(6,      "FVG — profondeur de recherche (barres)", minval = 3, group = "Filtres")
+useEma200     = input.bool(true,  "Filtre EMA 200 (contexte de phase)", group = "Filtres")
+atrLen        = input.int(14,     "Période ATR",                minval = 1,  group = "Filtres")
+useSessions   = input.bool(true,  "Filtrer par sessions",       group = "Sessions")
+sessStart     = input.session("0700-1400", "Session Londres+NY (UTC)", group = "Sessions")
+useRiskPct    = input.bool(true,  "Risquer % du capital par trade", group = "Gestion du risque")
+riskPct       = input.float(1.0,  "Risque par trade (%)",       minval = 0.1, maxval = 10, step = 0.1, group = "Gestion du risque")
+
+// ------------------------- Indicateurs -------------------------------
+atrVal  = ta.atr(atrLen)
+ema200  = ta.ema(close, 200)
+inSession = not useSessions or not na(time(timeframe.period, sessStart, "UTC"))
+
+// ------------------------- Structure : swings ------------------------
+var float lastSwingLow  = na
+var float lastSwingHigh = na
+var int   lastSwingLowBar  = na
+var int   lastSwingHighBar = na
+
+ph = ta.pivothigh(high, pivotLen, pivotLen)
+pl = ta.pivotlow(low, pivotLen, pivotLen)
+if not na(ph)
+    lastSwingHigh := ph
+    lastSwingHighBar := bar_index - pivotLen
+if not na(pl)
+    lastSwingLow := pl
+    lastSwingLowBar := bar_index - pivotLen
+
+swingsValid = not na(lastSwingLow) and not na(lastSwingHigh) and
+     (bar_index - lastSwingLowBar) <= sweepLookback and
+     (bar_index - lastSwingHighBar) <= sweepLookback
+
+// ------------------------- FVG (3 bougies) ---------------------------
+bullFvg = low > high[2]           // gap haussier entre bougie -2 et 0
+bearFvg = high < low[2]           // gap baissier
+fvgBullRecent = false
+fvgBearRecent = false
+if fvgLookback > 0
+    for i = 0 to fvgLookback - 1
+        if low[i] > high[i + 2]
+            fvgBullRecent := true
+        if high[i] < low[i + 2]
+            fvgBearRecent := true
+
+// ------------------------- Phase C : sweeps --------------------------
+springLong   = swingsValid and not na(lastSwingLow)  and low  < lastSwingLow  and close > lastSwingLow
+upthrustShort = swingsValid and not na(lastSwingHigh) and high > lastSwingHigh and close < lastSwingHigh
+
+ctxLong  = not useEma200 or close > ema200
+ctxShort = not useEma200 or close < ema200
+fvgLongOk  = not useFvgFilter or fvgBullRecent
+fvgShortOk = not useFvgFilter or fvgBearRecent
+
+longSignal  = springLong    and ctxLong  and fvgLongOk  and inSession and strategy.position_size == 0
+shortSignal = upthrustShort and ctxShort and fvgShortOk and inSession and strategy.position_size == 0
+
+// ------------------------- Exécution ---------------------------------
+var float slLevel = na
+var float tpLevel = na
+var float entryLevel = na
+sweepLow  = ta.lowest(low, 3)
+sweepHigh = ta.highest(high, 3)
+
+if longSignal
+    slLevel   := sweepLow - slBufferMult * atrVal
+    riskDist  := close - slLevel
+    tpLevel   := tpMode == "Multiple de risque" ? close + rrMult * riskDist : lastSwingHigh
+    entryLevel := close
+    if useRiskPct and riskDist > 0
+        riskCash = strategy.equity * riskPct / 100.0
+        qty      = riskCash / (riskDist * 100.0)
+        strategy.entry("Long", strategy.long, qty = qty)
+        strategy.exit("Long SL/TP", "Long", stop = slLevel, limit = tpLevel)
+    else
+        strategy.entry("Long", strategy.long)
+        strategy.exit("Long SL/TP", "Long", stop = slLevel, limit = tpLevel)
+
+if shortSignal
+    slLevel   := sweepHigh + slBufferMult * atrVal
+    riskDist  := slLevel - close
+    tpLevel   := tpMode == "Multiple de risque" ? close - rrMult * riskDist : lastSwingLow
+    entryLevel := close
+    if useRiskPct and riskDist > 0
+        riskCash = strategy.equity * riskPct / 100.0
+        qty      = riskCash / (riskDist * 100.0)
+        strategy.entry("Short", strategy.short, qty = qty)
+        strategy.exit("Short SL/TP", "Short", stop = slLevel, limit = tpLevel)
+    else
+        strategy.entry("Short", strategy.short)
+        strategy.exit("Short SL/TP", "Short", stop = slLevel, limit = tpLevel)
+
+// Break-even quand le gain atteint 1 R
+if useBE and strategy.position_size > 0 and high >= strategy.position_avg_price + (strategy.position_avg_price - slLevel)
+    strategy.exit("Long SL/TP", "Long", stop = strategy.position_avg_price)
+if useBE and strategy.position_size < 0 and low <= strategy.position_avg_price - (slLevel - strategy.position_avg_price)
+    strategy.exit("Short SL/TP", "Short", stop = strategy.position_avg_price)
+
+// ------------------------- Affichage ---------------------------------
+plot(useEma200 ? ema200 : na, "EMA 200", color = color.new(color.purple, 0), linewidth = 2)
+plot(swingsValid ? lastSwingLow : na,  "Swing low (liquidité)",  color = color.new(color.red, 30),  style = plot.style_linebr)
+plot(swingsValid ? lastSwingHigh : na, "Swing high (liquidité)", color = color.new(color.green, 30), style = plot.style_linebr)
+bgcolor(inSession ? na : color.new(color.gray, 92), title = "Hors session")
+plotshape(longSignal,  title = "Spring (achat)",  style = shape.triangleup,   location = location.belowbar, color = color.green, size = size.small, text = "Spring")
+plotshape(shortSignal, title = "Upthrust (vente)", style = shape.triangledown, location = location.abovebar, color = color.red,   size = size.small, text = "Upthrust")

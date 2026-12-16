@@ -54,6 +54,23 @@ Le script affiche les statistiques (rendement, taux de réussite, profit
 factor, drawdown maximal) et écrit le détail des trades dans
 `backtest_trades.csv`.
 
+## Approche SMC / ICT + Wyckoff
+
+`tradingview/XAUUSD_SMC_Wyckoff15.pine` implémente une logique différente :
+le trading des **retournements en phase C de Wyckoff** via les balayages de
+liquidité (concepts ICT/SMC) :
+
+- **Structure** : les swing lows/highs récents (pivots) forment les poches de
+  liquidité de part et d'autre de la consolidation (phases A/B de Wyckoff).
+- **Signal d'achat (Spring)** : le prix perce le swing low puis **reclose
+  au-dessus** (balayage/stop hunt) — confirmation optionnelle par un FVG
+  haussier récent et le contexte EMA 200.
+- **Signal de vente (Upthrust)** : l'inverse sur le swing high.
+- **Stop** : sous le creux du sweep (buffer ATR réglable).
+- **Take profit** : la liquidité opposée du range (haut du range pour un
+  spring), ou un multiple de risque (R par défaut = 2).
+- Break-even à 1 R, sessions 07h–20h UTC, risque 1 % du capital.
+
 ## Utilisation sur TradingView
 
 1. Ouvrez le **Pine Editor** sur un graphique **XAUUSD en 15 minutes**.
