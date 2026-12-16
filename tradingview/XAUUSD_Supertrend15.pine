@@ -1,0 +1,92 @@
+//@version=5
+// =====================================================================
+// Variante B — XAUUSD 15 minutes : Supertrend + filtre ADX,
+// stop loss et take profit calibres sur l'ATR, break-even,
+// sessions Londres + New York, 1 position a la fois.
+//
+// Difference avec la variante A (EMA/RSI) :
+//   - Supertrend suit le prix sans retard d'EMA croisee
+//   - ADX n'autorise l'entree que si la tendance est assez forte
+//   - le signal change de cote automatiquement quand Supertrend flippe
+// =====================================================================
+strategy("XAUUSD Supertrend 15m — ADX/ATR", overlay = true,
+     initial_capital = 10000,
+     default_qty_type = strategy.percent_of_equity, default_qty_value = 100,
+     pyramiding = 0, calc_on_every_tick = false)
+
+// ------------------------- Paramètres --------------------------------
+stFactor    = input.float(3.0,  "Supertrend — facteur",    minval = 0.5, step = 0.5, group = "Indicateurs")
+stLen       = input.int(10,     "Supertrend — période",    minval = 1,   group = "Indicateurs")
+adxLen      = input.int(14,     "Période ADX",             minval = 1,   group = "Indicateurs")
+adxMin      = input.float(20.0, "ADX minimum (force requise)", minval = 5, step = 5, group = "Indicateurs")
+atrLen      = input.int(14,     "Période ATR",             minval = 1,   group = "Gestion du risque")
+slMult      = input.float(1.5,  "Stop Loss (x ATR)",       minval = 0.1, step = 0.1, group = "Gestion du risque")
+tpMult      = input.float(2.25, "Take Profit (x ATR)",     minval = 0.1, step = 0.25, group = "Gestion du risque")
+useBE       = input.bool(true,  "Break-even à 1 x ATR",    group = "Gestion du risque")
+beMult      = input.float(1.0,  "Déclencheur break-even (x ATR)", minval = 0.1, step = 0.1, group = "Gestion du risque")
+useSessions = input.bool(true,  "Filtrer par sessions",    group = "Sessions")
+sessStart   = input.session("0700-1400", "Session Londres+NY (UTC)", group = "Sessions")
+useRiskPct  = input.bool(true,  "Risquer % du capital par trade", group = "Gestion du risque")
+riskPct     = input.float(1.0,  "Risque par trade (%)",    minval = 0.1, maxval = 10, step = 0.1, group = "Gestion du risque")
+
+// ------------------------- Indicateurs -------------------------------
+[stLine, stDir] = ta.supertrend(stFactor, stLen)
+atrVal   = ta.atr(atrLen)
+[diPlus, diMinus, adxVal] = ta.dmi(adxLen, adxLen)
+
+inSession = not useSessions or not na(time(timeframe.period, sessStart, "UTC"))
+
+trendUp   = stDir < 0
+trendDown = stDir > 0
+adxOk     = adxVal >= adxMin
+
+longSignal  = trendUp and adxOk and inSession and strategy.position_size <= 0
+shortSignal = trendDown and adxOk and inSession and strategy.position_size >= 0
+
+// ------------------------- Exécution ---------------------------------
+if longSignal
+    sl = close - slMult * atrVal
+    tp = close + tpMult * atrVal
+    if useRiskPct
+        stopDist = close - sl
+        riskCash = strategy.equity * riskPct / 100.0
+        qty      = riskCash / (stopDist * 100.0)
+        strategy.entry("Long", strategy.long, qty = qty)
+        strategy.exit("Long SL/TP", "Long", stop = sl, limit = tp)
+    else
+        strategy.entry("Long", strategy.long)
+        strategy.exit("Long SL/TP", "Long", stop = sl, limit = tp)
+
+if shortSignal
+    sl = close + slMult * atrVal
+    tp = close - tpMult * atrVal
+    if useRiskPct
+        stopDist = sl - close
+        riskCash = strategy.equity * riskPct / 100.0
+        qty      = riskCash / (stopDist * 100.0)
+        strategy.entry("Short", strategy.short, qty = qty)
+        strategy.exit("Short SL/TP", "Short", stop = sl, limit = tp)
+    else
+        strategy.entry("Short", strategy.short)
+        strategy.exit("Short SL/TP", "Short", stop = sl, limit = tp)
+
+if useBE and strategy.position_size > 0 and high >= strategy.position_avg_price + beMult * atrVal
+    strategy.exit("Long SL/TP", "Long", stop = strategy.position_avg_price)
+if useBE and strategy.position_size < 0 and low <= strategy.position_avg_price - beMult * atrVal
+    strategy.exit("Short SL/TP", "Short", stop = strategy.position_avg_price)
+
+// Inversion : si Supertrend flippe contre la position, on sort
+if strategy.position_size > 0 and trendDown
+    strategy.close("Long", comment = "Flip ST")
+if strategy.position_size < 0 and trendUp
+    strategy.close("Short", comment = "Flip ST")
+
+endSession = useSessions and inSession[1] and not inSession and strategy.position_size != 0
+if endSession
+    strategy.close_all("Fin de session")
+
+// ------------------------- Affichage ---------------------------------
+plot(stLine, "Supertrend", color = trendUp ? color.green : color.red, linewidth = 2, style = plot.style_linebr)
+bgcolor(inSession ? na : color.new(color.gray, 92), title = "Hors session")
+plotshape(longSignal,  title = "Signal achat",  style = shape.triangleup,   location = location.belowbar, color = color.green, size = size.small)
+plotshape(shortSignal, title = "Signal vente", style = shape.triangledown, location = location.abovebar, color = color.red,   size = size.small)

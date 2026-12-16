@@ -1,55 +1,93 @@
 //@version=5
 // =====================================================================
-// Strategie XAUUSD 15 minutes : suivi de tendance EMA 20/50,
-// filtre RSI, stop loss et take profit calibres sur l'ATR.
-// Entree a la cloture du signal (executee a l'ouverture suivante),
-// sessions Londres + New York uniquement, 1 position a la fois.
+// Strategie XAUUSD — EMA/RSI/ATR + Supertrend/ADX, 3 modes :
+//   A : EMA 20/50 + filtre RSI + EMA 200
+//   B : Supertrend + filtre ADX
+//   C : COMBINE — les deux logiques doivent confirmer ensemble
+// Stop/take profit sur ATR, break-even, sessions Londres+NY,
+// une position a la fois. Fonctionne sur tout time frame du graphique.
 // =====================================================================
-strategy("XAUUSD Trend 15m — EMA/RSI/ATR", overlay = true,
+strategy("XAUUSD Trend Combo — EMA/RSI/ST/ADX", overlay = true,
      initial_capital = 10000,
      default_qty_type = strategy.percent_of_equity, default_qty_value = 100,
-     commission_type = strategy.commission.cash_per_order, commission_value = 0.0,
-     pyramiding = 0, calc_on_every_tick = false, process_orders_on_close = false)
+     pyramiding = 0, calc_on_every_tick = false)
+
+// ------------------------- Mode --------------------------------------
+mode = input.string("C : Combiné", "Mode de la stratégie",
+     options = ["A : EMA/RSI", "B : Supertrend/ADX", "C : Combiné"], group = "Mode")
 
 // ------------------------- Paramètres --------------------------------
-emaFastLen  = input.int(20,   "EMA rapide",              minval = 1,  group = "Indicateurs")
-emaSlowLen  = input.int(50,   "EMA lente",               minval = 1,  group = "Indicateurs")
-rsiLen      = input.int(14,   "Période RSI",             minval = 1,  group = "Indicateurs")
-rsiBuyMin   = input.float(50, "RSI min achat",           group = "Indicateurs")
-rsiBuyMax   = input.float(70, "RSI max achat",           group = "Indicateurs")
-rsiSellMax  = input.float(50, "RSI max vente",           group = "Indicateurs")
-rsiSellMin  = input.float(30, "RSI min vente",           group = "Indicateurs")
-atrLen      = input.int(14,   "Période ATR",             minval = 1,  group = "Gestion du risque")
-slMult      = input.float(1.5,   "Stop Loss (x ATR)",    minval = 0.1, step = 0.1, group = "Gestion du risque")
-tpMult      = input.float(2.25,  "Take Profit (x ATR)",  minval = 0.1, step = 0.25, group = "Gestion du risque")
-useSessions = input.bool(true,  "Filtrer par sessions",  group = "Sessions")
+emaFastLen  = input.int(20,   "EMA rapide",              minval = 1,  group = "A : EMA/RSI")
+emaSlowLen  = input.int(50,   "EMA lente",               minval = 1,  group = "A : EMA/RSI")
+rsiLen      = input.int(14,   "Période RSI",             minval = 1,  group = "A : EMA/RSI")
+rsiBuyMin   = input.float(50, "RSI min achat",           group = "A : EMA/RSI")
+rsiBuyMax   = input.float(70, "RSI max achat",           group = "A : EMA/RSI")
+rsiSellMax  = input.float(50, "RSI max vente",           group = "A : EMA/RSI")
+rsiSellMin  = input.float(30, "RSI min vente",           group = "A : EMA/RSI")
+stFactor    = input.float(3.0,  "Supertrend — facteur",   minval = 0.5, step = 0.5, group = "B : Supertrend/ADX")
+stLen       = input.int(10,     "Supertrend — période",   minval = 1,   group = "B : Supertrend/ADX")
+adxLen      = input.int(14,     "Période ADX",            minval = 1,   group = "B : Supertrend/ADX")
+adxMin      = input.float(20.0, "ADX minimum",            minval = 5, step = 5, group = "B : Supertrend/ADX")
+atrLen      = input.int(14,     "Période ATR",            minval = 1,  group = "Gestion du risque")
+slMult      = input.float(1.5,  "Stop Loss (x ATR)",      minval = 0.1, step = 0.1, group = "Gestion du risque")
+tpMult      = input.float(2.25, "Take Profit (x ATR)",    minval = 0.1, step = 0.25, group = "Gestion du risque")
+useBE       = input.bool(true,  "Break-even à 1 x ATR",   group = "Gestion du risque")
+beMult      = input.float(1.0,  "Déclencheur break-even (x ATR)", minval = 0.1, step = 0.1, group = "Gestion du risque")
+useEma200   = input.bool(true,  "Filtre EMA 200 (mode A)",  group = "Filtres")
+useAtrRange = input.bool(true,  "Filtre de volatilité ATR", group = "Filtres")
+atrMin      = input.float(1.5,  "ATR minimum (USD)",      minval = 0.0, step = 0.1, group = "Filtres")
+atrMax      = input.float(15.0, "ATR maximum (USD)",      minval = 0.0, step = 0.5, group = "Filtres")
+useSessions = input.bool(true,  "Filtrer par sessions",   group = "Sessions")
 sessStart   = input.session("0700-1400", "Session Londres+NY (UTC)", group = "Sessions")
 useRiskPct  = input.bool(true,  "Risquer % du capital par trade", group = "Gestion du risque")
-riskPct     = input.float(1.0,  "Risque par trade (%)",  minval = 0.1, maxval = 10, step = 0.1, group = "Gestion du risque")
+riskPct     = input.float(1.0,  "Risque par trade (%)",   minval = 0.1, maxval = 10, step = 0.1, group = "Gestion du risque")
 
 // ------------------------- Indicateurs -------------------------------
 emaFast = ta.ema(close, emaFastLen)
 emaSlow = ta.ema(close, emaSlowLen)
+ema200  = ta.ema(close, 200)
 rsiVal  = ta.rsi(close, rsiLen)
 atrVal  = ta.atr(atrLen)
+[stLine, stDir] = ta.supertrend(stFactor, stLen)
+[diPlus, diMinus, adxVal] = ta.dmi(adxLen, adxLen)
 
 inSession = not useSessions or not na(time(timeframe.period, sessStart, "UTC"))
+volOk     = not useAtrRange or (atrVal >= atrMin and atrVal <= atrMax)
 
-upTrend   = emaFast > emaSlow and close > emaFast
-downTrend = emaFast < emaSlow and close < emaFast
+// Logique A : EMA + RSI
+aUp   = emaFast > emaSlow and close > emaFast and (not useEma200 or close > ema200)
+aDown = emaFast < emaSlow and close < emaFast and (not useEma200 or close < ema200)
+aRsiLong  = rsiVal >= rsiBuyMin  and rsiVal <= rsiBuyMax
+aRsiShort = rsiVal <= rsiSellMax and rsiVal >= rsiSellMin
 
-longSignal  = upTrend   and rsiVal >= rsiBuyMin  and rsiVal <= rsiBuyMax  and inSession and strategy.position_size == 0
-shortSignal = downTrend and rsiVal <= rsiSellMax and rsiVal >= rsiSellMin and inSession and strategy.position_size == 0
+// Logique B : Supertrend + ADX
+bUp   = stDir < 0 and adxVal >= adxMin
+bDown = stDir > 0 and adxVal >= adxMin
+
+// Combinaison selon le mode
+longSignal = false
+shortSignal = false
+if mode == "A : EMA/RSI"
+    longSignal  := aUp and aRsiLong
+    shortSignal := aDown and aRsiShort
+else if mode == "B : Supertrend/ADX"
+    longSignal  := bUp
+    shortSignal := bDown
+else
+    longSignal  := aUp and aRsiLong and bUp
+    shortSignal := aDown and aRsiShort and bDown
+
+longSignal  := longSignal and inSession and volOk and strategy.position_size == 0
+shortSignal := shortSignal and inSession and volOk and strategy.position_size == 0
 
 // ------------------------- Exécution ---------------------------------
 if longSignal
     sl = close - slMult * atrVal
     tp = close + tpMult * atrVal
     if useRiskPct
-        stopDist     = close - sl
-        riskCash     = strategy.equity * riskPct / 100.0
-        // 1 contrat XAUUSD = 100 oz ; qty en unités de l'actif
-        qty          = riskCash / (stopDist * 100.0)
+        stopDist = close - sl
+        riskCash = strategy.equity * riskPct / 100.0
+        qty      = riskCash / (stopDist * 100.0)
         strategy.entry("Long", strategy.long, qty = qty)
         strategy.exit("Long SL/TP", "Long", stop = sl, limit = tp)
     else
@@ -60,16 +98,29 @@ if shortSignal
     sl = close + slMult * atrVal
     tp = close - tpMult * atrVal
     if useRiskPct
-        stopDist     = sl - close
-        riskCash     = strategy.equity * riskPct / 100.0
-        qty          = riskCash / (stopDist * 100.0)
+        stopDist = sl - close
+        riskCash = strategy.equity * riskPct / 100.0
+        qty      = riskCash / (stopDist * 100.0)
         strategy.entry("Short", strategy.short, qty = qty)
         strategy.exit("Short SL/TP", "Short", stop = sl, limit = tp)
     else
         strategy.entry("Short", strategy.short)
         strategy.exit("Short SL/TP", "Short", stop = sl, limit = tp)
 
-// Clôture de fin de session (20h00 UTC)
+// Break-even
+if useBE and strategy.position_size > 0 and high >= strategy.position_avg_price + beMult * atrVal
+    strategy.exit("Long SL/TP", "Long", stop = strategy.position_avg_price)
+if useBE and strategy.position_size < 0 and low <= strategy.position_avg_price - beMult * atrVal
+    strategy.exit("Short SL/TP", "Short", stop = strategy.position_avg_price)
+
+// Inversion si Supertrend flippe contre la position (modes B et C)
+useSt = mode != "A : EMA/RSI"
+if useSt and strategy.position_size > 0 and stDir > 0
+    strategy.close("Long", comment = "Flip ST")
+if useSt and strategy.position_size < 0 and stDir < 0
+    strategy.close("Short", comment = "Flip ST")
+
+// Clôture de fin de session
 endSession = useSessions and inSession[1] and not inSession and strategy.position_size != 0
 if endSession
     strategy.close_all("Fin de session")
@@ -77,6 +128,8 @@ if endSession
 // ------------------------- Affichage ---------------------------------
 plot(emaFast, "EMA rapide", color = color.new(color.aqua, 0), linewidth = 1)
 plot(emaSlow, "EMA lente",  color = color.new(color.orange, 0), linewidth = 2)
+plot(useEma200 ? ema200 : na, "EMA 200", color = color.new(color.purple, 0), linewidth = 2)
+plot(useSt ? stLine : na, "Supertrend", color = stDir < 0 ? color.green : color.red, linewidth = 2, style = plot.style_linebr)
 bgcolor(inSession ? na : color.new(color.gray, 92), title = "Hors session")
 plotshape(longSignal,  title = "Signal achat",  style = shape.triangleup,   location = location.belowbar, color = color.green, size = size.small)
 plotshape(shortSignal, title = "Signal vente", style = shape.triangledown, location = location.abovebar, color = color.red,   size = size.small)
