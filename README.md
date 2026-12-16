@@ -54,6 +54,40 @@ Le script affiche les statistiques (rendement, taux de réussite, profit
 factor, drawdown maximal) et écrit le détail des trades dans
 `backtest_trades.csv`.
 
+## Guide rapide 5 minutes / 15 minutes
+
+Les scripts TradingView fonctionnent sur **tout time frame** : le graphique
+détermine l'unité de temps, les indicateurs s'adaptent seuls. Le filtre de
+volatilité est automatique (ATR actuel comparé à sa propre moyenne), donc
+aucun réglage à changer en passant du 5m au 15m.
+
+**Réglages conseillés**
+
+| Paramètre | 15 minutes | 5 minutes |
+|---|---|---|
+| Mode (script combiné) | C : Combiné | B : Supertrend/ADX |
+| Force des swings (Wyckoff) | 5 | 7 |
+| ADX minimum | 20 | 25 (plus strict : plus de bruit en 5m) |
+| Stop Loss | 1,5 × ATR | 1,5 × ATR |
+| Take Profit | 2,25 × ATR (ou R = 2) | 2 × ATR (ou R = 2) |
+| Risque par trade | 1 % | 0,5–1 % (plus de signaux = plus de série de pertes) |
+| Session | 07h–20h UTC | 07h–20h UTC, éviter 16h30 (ouvertures US) |
+
+**Pourquoi ces différences** : le 5 minutes génère beaucoup plus de signaux et
+beaucoup plus de faux signaux — le filtre ADX/Supertrend plus strict
+compense. Le 15 minutes est plus lisible, c'est le meilleur point de départ.
+
+**Méthode de validation (à faire une fois, dans l'ordre)**
+
+1. Graphique XAUUSD 15m, historique **1 an ou plus** → notez le facteur de
+   profit de chaque mode du script combiné et du script Wyckoff.
+2. Gardez le meilleur, activez une commission (~7 USD/lot) dans Propriétés :
+   le facteur doit rester ≥ 1,5.
+3. Changez la période affichée (6 derniers mois seulement) : la stratégie
+   doit rester positive sur des données qu'elle n'a pas « vues ».
+4. Répétez en 5 minutes avec les réglages du tableau.
+5. Compte démo 2 à 4 semaines avant le réel.
+
 ## Approche SMC / ICT + Wyckoff
 
 `tradingview/XAUUSD_SMC_Wyckoff15.pine` implémente une logique différente :
