@@ -1,0 +1,84 @@
+# Stratégie de Trading XAUUSD 15 Minutes
+
+Stratégie de suivi de tendance sur l'or (XAUUSD) en time frame 15 minutes,
+fournie avec :
+
+- un moteur de backtest en **Python pur** (aucune dépendance à installer),
+- un **Expert Advisor MetaTrader 5** (MQL5) qui applique la même logique en direct,
+- une configuration centralisée dans `config.json`.
+
+## Logique de la stratégie
+
+**Indicateurs**
+
+| Indicateur | Réglage | Rôle |
+|---|---|---|
+| EMA rapide | 20 | Direction de court terme |
+| EMA lente | 50 | Direction de fond |
+| RSI | 14 | Filtre de momentum |
+| ATR | 14 | Dimensionnement du stop et de l'objectif |
+
+**Signaux**
+
+- **Achat** : EMA 20 > EMA 50, clôture au-dessus de l'EMA 20, et RSI entre 50 et 70.
+- **Vente** : EMA 20 < EMA 50, clôture sous l'EMA 20, et RSI entre 30 et 50.
+- Les signaux sont évalués **à la clôture** de la bougie de 15 minutes ; l'entrée
+  se fait à l'ouverture de la bougie suivante.
+
+**Gestion du risque**
+
+- Stop loss : **1,5 × ATR** depuis le prix d'entrée.
+- Take profit : **2,25 × ATR** (ratio risque/rendement de 1:1,5).
+- Taille de position calculée pour risquer **1 % du capital** par trade.
+- Sessions de trading : **07h00 → 20h00 UTC** (Londres + New York), pour éviter
+  les spreads élevés d'Asie et le rollover.
+- Une seule position à la fois ; position close en fin de session si ni le SL
+  ni le TP n'a été touché.
+
+## Utilisation du backtest
+
+1. Exportez l'historique XAUUSD M15 en CSV (depuis MT5 : *Outils → Centre de
+   données*, ou depuis TradingView) avec les colonnes
+   `time,open,high,low,close,volume`, l'heure en UTC.
+2. Placez le fichier dans `data/XAUUSD_15m.csv` (ou ajustez `data_csv` dans
+   `config.json`).
+3. Lancez :
+
+```bash
+cd strategy
+python3 backtest.py
+```
+
+Le script affiche les statistiques (rendement, taux de réussite, profit
+factor, drawdown maximal) et écrit le détail des trades dans
+`backtest_trades.csv`.
+
+## Utilisation de l'EA MetaTrader 5
+
+1. Copiez `mql5/XAUUSD_Trend15_EA.mq5` dans `MQL5/Experts/`.
+2. Compilez dans MetaEditor (F7).
+3. Attachez l'EA à un graphique **XAUUSD M15**.
+4. Testez d'abord en **compte démo** et validez avec le Strategy Tester de MT5
+   sur plusieurs années de données avant tout passage en réel.
+
+## Avertissement important
+
+Aucune stratégie de trading n'est garantie rentable. Ce dépôt fournit un cadre
+et un exemple à tester, optimiser et valider soi-même sur vos propres données :
+les marchés changent, le sur-ajustement existe, et les résultats passés ne
+préjugent jamais des résultats futurs. Ne tradez que de l'argent que vous
+pouvez vous permettre de perdre.
+
+## Structure du dépôt
+
+```
+xauusd-15m-strategy/
+├── config.json              # Paramètres de la stratégie
+├── strategy/
+│   ├── indicators.py        # EMA, RSI, ATR et génération des signaux
+│   └── backtest.py          # Moteur de backtest (Python pur)
+├── mql5/
+│   └── XAUUSD_Trend15_EA.mq5  # EA MetaTrader 5 équivalent
+└── data/
+    └── (placez ici votre CSV XAUUSD M15)
+```
